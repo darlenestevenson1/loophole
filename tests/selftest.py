@@ -278,7 +278,7 @@ EXPECTED = {
                     "CMP001", "RAND004"},
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
     "ruby_vuln.rb": {"CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
-                     "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "CRLF001"},
+                     "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "CRLF001"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005"},
 }
 
@@ -343,6 +343,15 @@ class TestFixtures(unittest.TestCase):
                             self.assertNotIn(
                                 n, redir_hits,
                                 f"{name}:{n} fixed redirect must stay silent")
+                    # Each ERR001-marked line must fire on its own line.
+                    err001_hits = {f["line"] for f in findings
+                                   if f["rule_id"] == "ERR001"}
+                    for n, text in enumerate(lines, 1):
+                        if "# ERR001" in text:
+                            self.assertIn(
+                                n, err001_hits,
+                                f"{name}:{n} marked ERR001 but did not fire: "
+                                f"{text.strip()}")
                     # Each CRLF001-marked line must fire on its own line,
                     # and literal header values must stay silent.
                     crlf_hits = {f["line"] for f in findings
@@ -1406,7 +1415,7 @@ class TestFixtures(unittest.TestCase):
                 kw.get("path", "app.py"), kw.get("line", 3),
                 kw.get("snippet", 'API_KEY = "sk-live-" + "abcdef1234567890"'),
                 kw.get("why", "why"), kw.get("fix", "fix"),
-                kw.get("taint"))
+                kw.get("taint"), kw.get("cwe"))
         dup = mk()
         less_severe = mk(severity="medium")
         more_severe = mk(severity="critical")
@@ -1430,6 +1439,26 @@ class TestFixtures(unittest.TestCase):
                          f"dedupe collapsed the wrong findings: "
                          f"{[(f.rule_id, f.line, f.title, f.taint) for f in deduped]}")
         self.assertIs(deduped[0], dup, "first occurrence must be kept")
+        # --- same rule/line/message, different CWE: kept separate -----
+        # CRY004 reports a CBC IV as CWE-329 and a GCM nonce as
+        # CWE-323; without the CWE in the key the second finding on
+        # the same line collapses into the first.
+        cbc = mk(rule_id="CRY004", title="Hardcoded IV",
+                 snippet="createCipheriv('aes-256-cbc', k, iv)",
+                 cwe="CWE-329")
+        gcm = mk(rule_id="CRY004", title="Hardcoded IV",
+                 snippet="createCipheriv('aes-256-cbc', k, iv)",
+                 cwe="CWE-323")
+        cwe_split = loophalt._dedupe_findings([
+            cbc, gcm,
+            mk(rule_id="CRY004", title="Hardcoded IV",
+               snippet="createCipheriv('aes-256-cbc', k, iv)",
+               cwe="CWE-329"),  # exact duplicate of cbc: dropped
+        ])
+        self.assertEqual(len(cwe_split), 2,
+                         "findings with different CWEs must not collapse")
+        self.assertEqual([f.cwe for f in cwe_split],
+                         ["CWE-329", "CWE-323"])
         # --- integration: scan_path collapses a double-emit ----------
         with tempfile.TemporaryDirectory() as tmp:
             target = os.path.join(tmp, "vuln.py")
@@ -1461,6 +1490,20 @@ class TestFixtures(unittest.TestCase):
                 {loophalt._baseline_key(f) for f in doubled},
                 {loophalt._baseline_key(f) for f in baseline},
                 "baseline keys must be unchanged by dedupe")
+            # --- end to end: CBC + GCM on one line stay separate -----
+            with tempfile.TemporaryDirectory() as tmp2:
+                target2 = os.path.join(tmp2, "cry.js")
+                with open(target2, "w") as fh:
+                    fh.write(
+                        "const a = crypto.createCipheriv('aes-256-cbc', k, "
+                        "'0011223344556677'); const b = "
+                        "crypto.createCipheriv('aes-256-gcm', k, "
+                        "'0011223344556677');\n")
+                found, _ = loophalt.scan_path(tmp2, [])
+                cry = [f for f in found if f.rule_id == "CRY004"]
+                self.assertEqual(
+                    sorted(f.cwe for f in cry), ["CWE-323", "CWE-329"],
+                    "CBC and GCM findings on one line must both survive dedupe")
             # --- every output format sees the finding once -----------
             import io
             from contextlib import redirect_stdout
@@ -4350,14 +4393,15 @@ class TestCache(unittest.TestCase):
         cache written as version 3 must be rescanned — a stale EVAL003
         entry must not keep reporting CWE-95. It was later bumped to 5
         when findings gained taint_trace, to 6 for Ruby TLS/JWT002,
-        to 7 for PHP EXC001, and to 8 when HDR001/CSRF001 stopped
-        firing on non-entrypoint files (issue #265); the version-3
+        to 7 for PHP EXC001, to 8 when HDR001/CSRF001 stopped
+        firing on non-entrypoint files (issue #265), and to 9 when
+        ERR001 was ported to Ruby (issue #284); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 8,
-                         "CACHE_VERSION must be 8 after the issue #265 "
-                         "entrypoint gating")
+        self.assertEqual(loophalt.CACHE_VERSION, 9,
+                         "CACHE_VERSION must be 9 after the issue #284 "
+                         "ERR001 Ruby port")
         # The original guard pinned VERSION to the release current when
         # PR #112 landed; releases since then (1.3.0) legitimately move
         # VERSION, so assert its shape instead of a frozen value.
