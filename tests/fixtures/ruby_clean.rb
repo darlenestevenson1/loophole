@@ -165,3 +165,25 @@ secret_key = ENV.fetch("XK9fQ2mV7pL4tR8wB3nF6yH1cJ5dG0sA")
 PHONE_RE = /\A\d{3}-\d{4}\z/
 WORD_RE = %r{\A\w+\z}
 input.match?(/\A[a-z]+\z/) # safe: no repeated group at all
+
+# Zip extraction guarded by a destination-containment check (ZIP001).
+require 'zip'
+dest = '/tmp/unpacked'
+Zip::File.open('uploads/archive.zip') do |zip|
+  zip.each do |entry|
+    target = File.expand_path(File.join(dest, entry.name))
+    next unless target.start_with?(File.expand_path(dest) + File::SEPARATOR)
+    entry.extract(target)
+  end
+end
+# A fixed destination and read-only entry access stay clean (ZIP001).
+Zip::File.open('uploads/archive.zip') do |zip|
+  zip.each do |entry|
+    entry.extract('/tmp/fixed.txt')
+    content = entry.get_input_stream.read
+    puts content
+  end
+end
+# A commented-out extract and a quoted example stay clean (ZIP001).
+# entry.extract(File.join(dest, entry.name))
+example = "entry.extract(File.join(dest, entry.name))"
