@@ -317,6 +317,7 @@ EXPECTED = {
                      "RAND004", "JWT001", "JWT002", "NOSQL001", "ERR001", "CORS001", "DBG001",
                      "CRY003", "CRY004", "SEC003", "SEC004", "PATH002", "XPATH001", "CRY006",
                      "DISP001", "ASSERT001", "HDR001", "CLEAR001"},
+    "mail_php.php": {"CRLF002"},
     "mixed_vuln.py": {"SEC003", "SEC004", "SEC005", "PATH002", "CORS001",
                       "DBG001"},
     "v2_vuln.js": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
@@ -353,7 +354,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-04 against current main (277 of 302 supported pairs).
+# 2026-12-04 against current main (278 of 303 supported pairs).
 # EXEMPT_MATRIX lists the 25 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -369,6 +370,7 @@ PINNED_MATRIX = {
     ("CORS001", "go"), ("CORS001", "js"), ("CORS001", "php"), ("CORS001", "py"),
     ("CORS002", "go"), ("CORS002", "js"), ("CORS002", "php"), ("CORS002", "py"),
     ("CRLF001", "js"), ("CRLF001", "php"), ("CRLF001", "py"), ("CRLF001", "rb"),
+    ("CRLF002", "php"),
     ("CRY001", "cs"), ("CRY001", "go"), ("CRY001", "js"), ("CRY001", "php"),
     ("CRY001", "py"), ("CRY001", "rb"), ("CRY001", "rs"), ("CRY002", "cs"),
     ("CRY002", "go"), ("CRY002", "js"), ("CRY002", "php"), ("CRY002", "py"),
@@ -843,6 +845,62 @@ class TestFixtures(unittest.TestCase):
         self.assertEqual(crlf_lines, {3, 7, 10, 13, 14, 15, 17},
                          "only tainted header values should fire")
 
+    def test_php_crlf002_fixture_lines(self):
+        """Issue #486: every CRLF002-marked line in mail_php.php fires
+        CRLF002 (high), and no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "mail_php.php"))
+        crlf_lines = {f["line"] for f in findings
+                      if f["rule_id"] == "CRLF002"}
+        with open(os.path.join(FIX, "mail_php.php"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// CRLF002" in line
+        }
+        self.assertEqual(
+            crlf_lines, expected_lines,
+            "CRLF002 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - crlf_lines)}, "
+            f"extra {sorted(crlf_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "CRLF002"}, {"high"})
+
+    def test_php_crlf002_inline_cases(self):
+        # Issue #486: tainted/concatenated/interpolated headers, a
+        # direct superglobal, and CR/LF concatenated into $to must
+        # fire; fixed literals, a reassignment to trusted data, a
+        # source assigned after the call, literal CR/LF in $subject,
+        # single-quoted '\\r\\n', method calls, longer function names,
+        # and sinks named only in a comment or a string stay silent.
+        code = (
+            '<?php\n'
+            '$from = $_GET["from"];\n'
+            'mail("a@example.com", "Hi", "body", "From: " . $from);\n'
+            'mail("a@example.com", "Hi", "body", $_REQUEST["h"]);\n'
+            'mail("a@example.com", "Hi", "body", "Reply-To: " . $_COOKIE["rt"]);\n'
+            '$to = $_GET["to"];\n'
+            'mail($to . "\\r\\nBcc: x@example.com", "Hi", "body");\n'
+            'mail("a@example.com", "Hi", "body", "From: noreply@example.com");\n'
+            '$h = $_GET["h"];\n'
+            '$h = "From: noreply@example.com";\n'
+            'mail("a@example.com", "Hi", "body", $h);\n'
+            'mail("a@example.com", "Hi", "body", $late);\n'
+            '$late = $_GET["x"];\n'
+            'mail($to, "Hi\\r\\nBcc: x@example.com", "body");\n'
+            "mail($to . '\\r\\nBcc: x@example.com', \"Hi\", \"body\");\n"
+            '$obj->mail("a", "b", "c", $_GET["h"]);\n'
+            'send_mail("a", "b", "c", $_GET["h"]);\n'
+            '// mail("a", "b", "c", $_GET["h"]);\n'
+            '$note = "mail(\\"a\\", \\"b\\", \\"c\\", $_GET[\\"h\\"])";\n'
+        )
+        findings = self._scan_source(code, ".php")
+        crlf_lines = {f["line"] for f in findings
+                      if f["rule_id"] == "CRLF002"}
+        self.assertEqual(crlf_lines, {3, 4, 5, 7},
+                         "only user-controlled mail() arguments should fire")
+
     def test_ruby_jwt002_limits_options_to_key_and_algorithm_values(self):
         code = (
             "JWT.decode(token, key, true, algorithm: 'HS256', aud: 'none')\n"
@@ -969,8 +1027,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 113, "SARIF should list all 113 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 113,
+        self.assertEqual(len(rules), 114, "SARIF should list all 114 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 114,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -1198,12 +1256,12 @@ class TestFixtures(unittest.TestCase):
                     validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 113 rules with full        descriptions and help links (issue #7)."""
+        """A clean scan (0 results) still lists all 114 rules with full        descriptions and help links (issue #7)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
         self.assertEqual(code, 0)
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
-        self.assertEqual(len(rules), 113)
+        self.assertEqual(len(rules), 114)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -1531,7 +1589,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("113 rules total", proc.stdout)
+        self.assertIn("114 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -1742,8 +1800,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 113,
-                         "--rules should list 113 rule IDs")
+        self.assertEqual(len(ids), 114,
+                         "--rules should list 114 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -7975,12 +8033,14 @@ class TestCache(unittest.TestCase):
         literals and escape()-wrapped values and gained fixture
         coverage (issue #216), and to 21 for comma-separated Python
         imports in PATH003/SQLI002 (issue #524), and to 22 when
-        REDOS002 was ported to Ruby (issue #294); the version-3
+        REDOS002 was ported to Ruby (issue #294), and to 23 when
+        CRLF002 was added for PHP mail() header injection (issue
+        #486); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 22,
-                         "CACHE_VERSION must be 22 after the REDOS002 Ruby port (issue #294)")
+        self.assertEqual(loophalt.CACHE_VERSION, 23,
+                         "CACHE_VERSION must be 23 after CRLF002 (issue #486)")
         # The original guard pinned VERSION to the release current when
         # PR #112 landed; releases since then (1.3.0) legitimately move
         # VERSION, so assert its shape instead of a frozen value.
