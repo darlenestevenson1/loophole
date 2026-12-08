@@ -194,7 +194,10 @@ VERSION = "1.4.0"
 # v63: DBG001 now checks C# files (issue #783), so a previously silent
 # unconditional UseDeveloperExceptionPage() call is now reported and
 # caches need rescanning.
-CACHE_VERSION = 63
+# v64: CORS002 now checks Rust files (issue #782), so previously silent
+# CorsLayer::permissive() / allow_origin(Any) / AllowOrigin::mirror()
+# setups are now reported and caches need rescanning.
+CACHE_VERSION = 64
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -13545,6 +13548,11 @@ _CORS_REFLECT = {
     "rb": r"Access-Control-Allow-Origin['\"]?\s*\]?\s*[,=:]\s*[^;\n]*"
           r"(request\.headers\[['\"]Origin['\"]\]|"
           r"(?:request\.)?env\[['\"]HTTP_ORIGIN['\"]\])",
+    # tower-http: AllowOrigin::mirror() echoes the request Origin back,
+    # allow_origin(Any) / AllowOrigin::any() allow any origin, and
+    # CorsLayer::permissive() is the same wildcard-origin setup.
+    "rs": r"(AllowOrigin::mirror\s*\(|allow_origin\s*\(\s*Any\b|"
+          r"AllowOrigin::any\s*\(|CorsLayer::permissive\s*\()",
 }
 
 _CORS_CRED = {
@@ -13555,6 +13563,7 @@ _CORS_CRED = {
     "php": r"(?i)Access-Control-Allow-Credentials['\"]?\s*:\s*true",
     "rb": r"(?i)(Access-Control-Allow-Credentials['\"]?\s*\]?\s*=\s*"
           r"['\"]true['\"]|credentials\s*:\s*true)",
+    "rs": r"\.allow_credentials\s*\(\s*true\s*\)",
 }
 
 _CORS_WILD = {
@@ -13567,6 +13576,8 @@ _CORS_WILD = {
     "php": r"Access-Control-Allow-Origin:\s*\*",
     "rb": r"(Access-Control-Allow-Origin['\"]?\s*\]?\s*[,=:]\s*['\"]\*['\"]|"
           r"origins\s+['\"]\*['\"])",
+    "rs": r"(CorsLayer::permissive\s*\(|allow_origin\s*\(\s*Any\b|"
+          r"AllowOrigin::any\s*\()",
 }
 
 _CORS002_WHY = ("Reflecting any Origin — or combining credentials with "
@@ -16346,7 +16357,7 @@ RULES = [
     ("TLS003", ("js", "py", "php", "rb", "rs"), rule_TLS003),
     ("TLS004", ("go",), rule_TLS004),
     ("TLS005", ("cs",), rule_TLS005),
-    ("CORS002", ("js", "py", "go", "php", "rb"), rule_CORS002),
+    ("CORS002", ("js", "py", "go", "php", "rb", "rs"), rule_CORS002),
     ("CRLF001", ("js", "py", "php", "rb"), rule_CRLF001),
     ("CRLF002", ("php",), rule_CRLF002),
     ("CMP001", ("js", "py", "go", "php", "rb"), rule_CMP001),
