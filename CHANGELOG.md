@@ -6,6 +6,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **CORS002 ported to Rust (fixes #782)** — `CorsLayer::permissive()`,
+  `allow_origin(Any)` / `AllowOrigin::any()` and
+  `allow_origin(AllowOrigin::mirror())` now fire CORS002 (high, CWE-942):
+  a tower-http layer that reflects any Origin, and credentials combined
+  with a wildcard origin (`.allow_credentials(true)` on a layer that
+  allows any origin) in the same file. An explicit origin list
+  (`allow_origin(["https://app.example.com".parse().unwrap()])`) with
+  credentials stays silent. Rust fixtures extended and covered by
+  selftest; `scan --rules` lists CORS002 with `js,py,go,php,rb,rs`;
+  `CACHE_VERSION` 64.
+
 - **DBG001 ported to C# (fixes #783)** — `app.UseDeveloperExceptionPage()`
   wired without an environment gate now fires DBG001 (medium, CWE-489):
   the ASP.NET Core developer exception page ships stack traces and
