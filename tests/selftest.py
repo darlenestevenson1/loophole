@@ -374,7 +374,7 @@ EXPECTED = {
                    "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "DBG001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
-                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
+                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
                    "SSTI001", "SSH001", "LDAP001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
@@ -430,7 +430,7 @@ PINNED_MATRIX = {
     ("CORS001", "go"), ("CORS001", "js"), ("CORS001", "php"), ("CORS001", "py"),
     ("CORS001", "rs"),
     ("CORS002", "go"), ("CORS002", "js"), ("CORS002", "php"), ("CORS002", "py"),
-    ("CORS002", "rb"),
+    ("CORS002", "rb"), ("CORS002", "rs"),
     ("CRLF001", "js"), ("CRLF001", "php"), ("CRLF001", "py"), ("CRLF001", "rb"),
     ("CRLF002", "php"),
     ("CRY001", "cs"), ("CRY001", "go"), ("CRY001", "js"), ("CRY001", "php"),
@@ -3864,6 +3864,59 @@ class TestFixtures(unittest.TestCase):
         # CRLF001 also fires on line 1: a request value written into a
         # response header is its own (correct) finding, not a CORS002
         # false positive, so it is allowed here.
+
+    def test_rust_cors002_fixture_lines(self):
+        """Issue #782: every CORS002-marked line in rs_vuln.rs fires
+        CORS002, and no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        hit_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "CORS002"}
+        with open(os.path.join(FIX, "rs_vuln.rs"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// CORS002" in line
+        }
+        self.assertEqual(
+            hit_lines, expected_lines,
+            "rs_vuln.rs: CORS002 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - hit_lines)}, "
+            f"extra {sorted(hit_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "CORS002"}, {"high"})
+
+    def test_rust_cors002_silent_idioms(self):
+        """Issue #782: an explicit origin list (not a reflected Origin)
+        stays silent even with credentials, while a permissive layer,
+        a mirrored origin and credentials combined with a wildcard
+        origin all fire."""
+        clean = (
+            "let _cors = CorsLayer::new()\n"
+            "    .allow_origin([\"https://app.example.com\".parse().unwrap()])\n"
+            "    .allow_credentials(true);\n"
+        )
+        self.assertEqual(self._scan_source(clean, ".rs"), [],
+                         "CORS002 clean idioms must not fire in .rs")
+        vuln = (
+            "let _cors = CorsLayer::permissive();\n"
+            "let _cors = CorsLayer::new().allow_origin(AllowOrigin::mirror());\n"
+            "let _cors = CorsLayer::new()\n"
+            "    .allow_origin(Any)\n"
+            "    .allow_credentials(true);\n"
+        )
+        findings = self._scan_source(vuln, ".rs")
+        cors = [f for f in findings if f["rule_id"] == "CORS002"]
+        self.assertEqual({f["line"] for f in cors}, {1, 2, 4, 5},
+                         "permissive layer (line 1), mirrored Origin "
+                         "(line 2) and credentials with wildcard "
+                         "(lines 4-5) must each fire CORS002 once")
+        self.assertEqual(len(cors), 4,
+                         "permissive + mirror + credentials/wildcard "
+                         "= 4 findings")
+        # CORS001 also fires on line 4: allow_origin(Any) is a wildcard
+        # origin in its own right, so it is allowed here.
 
     def test_ruby_csrf002_fixture_lines(self):
         """Issue #309: every CSRF002-marked line in ruby_vuln.rb fires
@@ -11136,12 +11189,14 @@ class TestCache(unittest.TestCase):
         LOG002 was ported to C# (issue #703), to 62 when
         SEC001/SEC002 learned numeric/`_N`-suffixed secret
         names (issue #769), and to 63 when DBG001 was ported
-        to C# (issue #783); the version-3 rejection
+        to C# (issue #783), and to 64 when CORS002 was ported
+        to Rust (issue #782); the version-3 rejection
         behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 63,
-                         "CACHE_VERSION must be 63 after the "
+        self.assertEqual(loophalt.CACHE_VERSION, 64,
+                         "CACHE_VERSION must be 64 after the "
+                         "CORS002 Rust port (issue #782) landed on top of the "
                          "DBG001 C# port (issue #783) landed on top of the "
                          "SEC001/SEC002 suffixed-name fix (issue #769) "
                          "landed on top of the LOG002 C# "
