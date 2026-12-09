@@ -108,6 +108,15 @@ public class Vulnerable
         using var searcher = new DirectorySearcher(entry);
         searcher.Filter = "(uid=" + ldapUid + ")"; // LDAP001
         var ldapResult = searcher.FindOne();
+        // World-writable ACL (issue #839): FileSystemAccessRule granting
+        // everyone full control, applied with SetAccessControl
+        var permRule = new FileSystemAccessRule("Everyone", FileSystemRights.FullControl, AccessControlType.Allow); // PERM001
+        var worldRule = new FileSystemAccessRule("World", FileSystemRights.Modify, AccessControlType.Allow); // PERM001
+        var usersRule = new FileSystemAccessRule(@"BUILTIN\Users", FileSystemRights.Write, AccessControlType.Allow); // PERM001
+        var permSecurity = new FileSecurity();
+        permSecurity.AddAccessRule(permRule);
+        permSecurity.AddAccessRule(new FileSystemAccessRule("Everyone", FileSystemRights.FullControl, AccessControlType.Allow)); // PERM001
+        File.SetAccessControl("/tmp/shared.txt", permSecurity);
         // --- Issue #499: positive fixtures for SEC003/SEC004/SEC005 on C# ---
         var privateKey = "-----BEGIN PRIVATE KEY-----"; // SEC003
         var awsAccessKey = "AKIAIOSFODNN7EXAMPLE"; // SEC004
