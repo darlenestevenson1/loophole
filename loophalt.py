@@ -242,6 +242,11 @@ CACHE_VERSION = 76
 # sxd-xpath evaluate_xpath / Factory builds over user-built expressions
 # are now reported and caches need rescanning.
 CACHE_VERSION = 77
+# v78: PERM001 now checks C# files (issue #839), so previously silent
+# FileSystemAccessRule grants of FullControl / Modify / Write to
+# Everyone / World / BUILTIN\Users with AccessControlType.Allow are now
+# reported and caches need rescanning.
+CACHE_VERSION = 78
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -16734,6 +16739,7 @@ def rule_PERM001(ctx):
         "rb": [r"\bFile\.chmod\s*\([^)]*0?(?:777|666)\b",
                r"\bchmod\s*\([^)]*0?(?:777|666)\b"],
         "rs": [r"\bset_mode\s*\(\s*0o?(?:777|666)\b"],
+        "cs": [r"""\bnew\s+FileSystemAccessRule\s*\(\s*@?"(?:Everyone|World|BUILTIN\\Users)"\s*,\s*FileSystemRights\.(?:FullControl|Modify|Write)\b[^)]*AccessControlType\.Allow\b"""],
     }
     return regex_rule(
         ctx, "PERM001", "medium",
@@ -18185,7 +18191,7 @@ RULES = [
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
     ("SEC007", ("py", "js", "rb"), rule_SEC007),
-    ("PERM001", ("js", "py", "go", "php", "rb", "rs"), rule_PERM001),
+    ("PERM001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_PERM001),
     ("BIND001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_BIND001),
     ("SSH001", ("js", "py", "go", "php", "rb", "rs"), rule_SSH001),
     ("TIMEOUT001", ("py", "rb", "js", "rs", "cs"), rule_TIMEOUT001),
