@@ -89,6 +89,15 @@ public class Clean
         searcher.Filter = "(objectClass=user)";
         var ldapResult = searcher.FindOne();
 
+        // PERM001 clean (issue #839): a named service account, a
+        // read-only grant and an explicit deny stay silent
+        var svcRule = new FileSystemAccessRule("NT AUTHORITY\\NETWORK SERVICE", FileSystemRights.FullControl, AccessControlType.Allow);
+        var readRule = new FileSystemAccessRule("Everyone", FileSystemRights.Read, AccessControlType.Allow);
+        var denyRule = new FileSystemAccessRule("Everyone", FileSystemRights.FullControl, AccessControlType.Deny);
+        var cleanSecurity = new FileSecurity();
+        cleanSecurity.AddAccessRule(svcRule);
+        File.SetAccessControl("/tmp/shared.txt", cleanSecurity);
+
         // Guarded extraction: each entry's resolved path is checked
         // against the destination before writing (ZIP001 stays silent).
         var destDir = "/tmp/unpacked";
