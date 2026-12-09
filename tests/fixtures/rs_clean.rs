@@ -86,6 +86,14 @@ fn explicit_cors() {
     let _cors = CorsLayer::new().allow_origin("https://app.example.com"); // CORS001-safe
 }
 
+// Issue #782: an explicit origin list combined with credentials stays
+// clean (CORS002-safe) — only a wildcard / reflected origin fires.
+fn explicit_cors_with_credentials() {
+    let _cors = CorsLayer::new()
+        .allow_origin(["https://app.example.com".parse().unwrap()])
+        .allow_credentials(true); // CORS002-safe
+}
+
 fn verify_jwt(token: &str, key: &DecodingKey) {
     let _data = decode::<Claims>(token, key, &Validation::default()); // JWT002-safe
 }
