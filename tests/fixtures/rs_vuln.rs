@@ -275,3 +275,24 @@ fn auth001_routes() {
     let _static = Router::route("/admin/users", get(list_users)); // AUTH001
     let _ = (_app, _app2, _nested, _actix, _res, _logs, _static);
 }
+
+// Issue #782: CORS002 ported to Rust — tower-http layer reflects any
+// Origin, and a permissive layer / credentials combined with a
+// wildcard origin.
+fn cors_reflect_any_origin() {
+    let _cors = CorsLayer::new().allow_origin(Any); // CORS002
+}
+
+fn cors_permissive_layer() {
+    let _cors = CorsLayer::permissive(); // CORS002
+}
+
+fn cors_mirror_origin() {
+    let _cors = CorsLayer::new().allow_origin(AllowOrigin::mirror()); // CORS002
+}
+
+fn cors_credentials_wildcard() {
+    let _cors = CorsLayer::new()
+        .allow_origin(Any) // CORS002
+        .allow_credentials(true); // CORS002
+}
