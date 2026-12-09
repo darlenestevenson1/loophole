@@ -373,7 +373,7 @@ EXPECTED = {
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
@@ -470,7 +470,7 @@ PINNED_MATRIX = {
     ("NOSQL001", "cs"), ("NOSQL001", "go"), ("NOSQL001", "js"), ("NOSQL001", "php"), ("NOSQL001", "py"),
     ("PATH001", "go"), ("PATH001", "js"), ("PATH001", "php"), ("PATH001", "py"), ("PATH001", "rb"),
     ("PATH001", "rs"), ("PATH002", "go"), ("PATH002", "js"), ("PATH002", "php"),
-    ("PATH002", "py"), ("PATH002", "rs"), ("PATH003", "py"), ("PERM001", "rs"),
+    ("PATH002", "py"), ("PATH002", "rs"), ("PATH003", "py"), ("PERM001", "cs"), ("PERM001", "rs"),
     ("PPROF001", "go"), ("PROTO001", "js"), ("RAND001", "js"), ("RAND002", "py"),
     ("RAND003", "go"), ("RAND004", "php"), ("RAND005", "rb"), ("REDIR001", "go"),
     ("REDIR001", "js"), ("REDIR001", "php"), ("REDIR001", "py"), ("REDIR001", "rb"),
@@ -11054,6 +11054,89 @@ class TestLdapCs(unittest.TestCase):
              if f["rule_id"] == "LDAP001"}, {"high"})
 
 
+class TestPermCs(unittest.TestCase):
+    """PERM001 on C# (issue #839): FileSystemAccessRule granting
+    Everyone / World / BUILTIN\\Users FullControl / Modify / Write
+    with AccessControlType.Allow."""
+
+    def _perm_ids(self, source):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "app.cs")
+            with open(path, "w") as fh:
+                fh.write(source)
+            _, findings = scan(path)
+        return rule_ids(findings)
+
+    def _perm_findings(self, source):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "app.cs")
+            with open(path, "w") as fh:
+                fh.write(source)
+            _, findings = scan(path)
+        return [f for f in findings if f["rule_id"] == "PERM001"]
+
+    _IMPORTS = "using System.Security.AccessControl;\n"
+
+    def test_issue_fixture_flagged(self):
+        # The issue's exact fixture: an Everyone FullControl ACL
+        # applied with SetAccessControl fires PERM001 (medium).
+        got = self._perm_findings(
+            self._IMPORTS +
+            "var rule = new FileSystemAccessRule(\"Everyone\", FileSystemRights.FullControl, AccessControlType.Allow);\n"
+            "var security = new FileSecurity();\n"
+            "security.AddAccessRule(rule);\n"
+            "File.SetAccessControl(path, security);\n")
+        self.assertEqual(len(got), 1,
+                         f"expected exactly one PERM001 (got {got})")
+        self.assertEqual(got[0]["severity"], "medium")
+
+    def test_modify_write_and_world_flagged(self):
+        got = self._perm_findings(
+            self._IMPORTS +
+            "var a = new FileSystemAccessRule(\"World\", FileSystemRights.Modify, AccessControlType.Allow);\n"
+            "var b = new FileSystemAccessRule(@\"BUILTIN\\Users\", FileSystemRights.Write, AccessControlType.Allow);\n")
+        self.assertEqual(len(got), 2,
+                         f"expected two PERM001 findings (got {got})")
+
+    def test_inline_add_access_rule_flagged(self):
+        got = self._perm_findings(
+            self._IMPORTS +
+            "var security = new FileSecurity();\n"
+            "security.AddAccessRule(new FileSystemAccessRule(\"Everyone\", FileSystemRights.FullControl, AccessControlType.Allow));\n")
+        self.assertEqual(len(got), 1,
+                         f"expected exactly one PERM001 (got {got})")
+
+    def test_named_account_read_only_and_deny_silent(self):
+        got = self._perm_ids(
+            self._IMPORTS +
+            "var a = new FileSystemAccessRule(\"NT AUTHORITY\\NETWORK SERVICE\", FileSystemRights.FullControl, AccessControlType.Allow);\n"
+            "var b = new FileSystemAccessRule(\"Everyone\", FileSystemRights.Read, AccessControlType.Allow);\n"
+            "var c = new FileSystemAccessRule(\"Everyone\", FileSystemRights.FullControl, AccessControlType.Deny);\n")
+        self.assertNotIn("PERM001", got)
+
+    def test_cs_perm001_fixture_lines(self):
+        """Issue #839: every PERM001-marked line in cs_vuln.cs fires
+        PERM001, and no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "cs_vuln.cs"))
+        perm_lines = {f["line"] for f in findings
+                      if f["rule_id"] == "PERM001"}
+        with open(os.path.join(FIX, "cs_vuln.cs"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// PERM001" in line
+        }
+        self.assertEqual(
+            perm_lines, expected_lines,
+            "PERM001 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - perm_lines)}, "
+            f"extra {sorted(perm_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "PERM001"}, {"medium"})
+
+
 class TestLdapRs(unittest.TestCase):
     """LDAP001 on Rust (issue #707): ldap3 .search / .search_ext with a
     filter built from user input."""
@@ -12051,12 +12134,14 @@ class TestCache(unittest.TestCase):
         XSS005 was ported to Python (issue #849), and to 75 when
         TLS002 was ported to Rust (issue #841), and to 76 when
         CMP001 was ported to C# (issue #693), and to 77 when
-        XPATH001 was ported to Rust (issue #837); the version-3
+        XPATH001 was ported to Rust (issue #837), and to 78 when
+        PERM001 was ported to C# (issue #839); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 77,
-                         "CACHE_VERSION must be 77 after the XPATH001 Rust port "
+        self.assertEqual(loophalt.CACHE_VERSION, 78,
+                         "CACHE_VERSION must be 78 after the PERM001 C# port "
+                         "(issue #839) landed on top of the XPATH001 Rust port "
                          "(issue #837) landed on top of the CMP001 C# port "
                          "(issue #693) landed on top of the TLS002 Rust port "
                          "(issue #841) landed on top of the XSS005 Python port "
