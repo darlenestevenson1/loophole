@@ -33,6 +33,8 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   covered by selftest; `scan --rules` lists TLS002 with
   `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 75.
 
+- **PERM001 ported to C# (fixes #839)** — `new FileSystemAccessRule("Everyone", FileSystemRights.FullControl, AccessControlType.Allow)` now fires PERM001 (medium, CWE-732), as do `Modify` / `Write` grants to `World` / `BUILTIN\Users` (including the verbatim `@"BUILTIN\Users"` spelling and inline `AddAccessRule(...)` calls). A grant to a named service account, a `Read`-only grant and an `AccessControlType.Deny` stay silent. C# fixtures extended and covered by selftest; `scan --rules` lists PERM001 with `js,py,go,php,rb,rs,cs`; `CACHE_VERSION` 78.
+
 - **XSS005 ported to Python (fixes #849)** — `Markup(tainted)` /
   `markupsafe.Markup(...)` / `jinja2.Markup(...)` / `flask.Markup(...)`
   now fire XSS005 (high, CWE-79) when the argument is dynamic
